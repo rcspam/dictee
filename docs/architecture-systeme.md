@@ -250,7 +250,7 @@ flowchart LR
 
     F1 -->|flock<br/>atomique| R_Dictee
     F1 -->|inotify /<br/>poll 150 ms| R_Tray
-    F1 -->|ping-pong<br/>150 ms| R_Plas
+    F1 -->|lecteur en attente<br/>100 ms| R_Plas
     F1 --> R_PTT
     F2 --> R_Dictee
     F3 --> R_Client
@@ -463,7 +463,7 @@ flowchart LR
     end
 
     subgraph Plasmoid["plasmoid main.qml"]
-        FP["fastPollTimer<br/><b>150 ms</b><br/>(ping-pong #A/#B)"]
+        FP["fastPollTimer<br/>un lecteur bash attend<br/>le changement (<b>100 ms</b>)<br/>(veille 5 s si moteur arrêté)"]
         DP["daemonPollTimer<br/>pollingInterval<br/>(pause si recording)"]
         AT["audioTimer<br/><b>80 ms ≈ 12 fps</b>"]
     end

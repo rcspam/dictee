@@ -32,6 +32,10 @@ PlasmoidItem {
     property var audioBands: []
     // Etat effectif (preview force recording)
     readonly property string effectiveState: Plasmoid.configuration.previewMode ? "recording" : state
+    // No ASR engine running and popup closed: stop the fast polls, only look
+    // every few seconds whether an engine (or a meeting) has started.
+    readonly property bool dormant: effectiveState === "offline" && !expanded
+    readonly property int dormantPollMs: 5000
 
     // Sensibilité active selon le style d'animation (contrôle la courbe de puissance)
     readonly property real activeSensitivity: {
@@ -129,8 +133,10 @@ PlasmoidItem {
                     }
                 }
             } else if (source.indexOf("/dev/shm/.dictee_state") !== -1) {
-                root.stateReadPending = false
-                if (stdout.length > 0) {
+                if (source === root.stateCmd) root.stateCmd = ""
+                // While dormant, "idle" may be a leftover of a dead engine:
+                // only daemonCheckCmd can tell that one is running.
+                if (stdout.length > 0 && !(root.dormant && stdout === "idle")) {
                     parseState(stdout)
                 }
             } else if (source.indexOf("/dev/shm/.dictee_provider") !== -1) {
@@ -559,13 +565,25 @@ PlasmoidItem {
         }
     }
 
-    // Ping-pong pour l'état aussi
-    property int stateSlot: 0
-    property bool stateReadPending: false
-    readonly property var stateCmds: [
-        "cat /dev/shm/.dictee_state 2>/dev/null #A",
-        "cat /dev/shm/.dictee_state 2>/dev/null #B"
-    ]
+    // State reader: one bash that waits for the file to differ from the known
+    // state, instead of a new process on every tick. It looks every 100 ms with
+    // builtins only (no fork) and gives up after `tries` looks, so it never
+    // outlives plasmashell by more than a few seconds.
+    // The counter makes each source name unique for the executable engine.
+    property int stateTick: 0
+    property string stateCmd: ""    // the running reader, "" when none
+    function _stateCmd(known, tries) {
+        // the state comes from a file: let nothing but a plain word reach the shell
+        if (!/^[a-z-]+$/.test(known)) known = ""
+        return "bash -c 'exec 9<> <(:); for ((i = 1; ; i++)); do s=; " +
+               "{ read -r s < /dev/shm/.dictee_state; } 2>/dev/null; " +
+               "[ -n \"$s\" ] && [ \"$s\" != \"$1\" ] && break; " +
+               "[ $i -ge $2 ] && break; read -rt 0.1 -u 9; done; echo \"$s\"' " +
+               "state \"" + known + "\" " + tries + " " + (stateTick++)
+    }
+    // The state changed some other way (engine check, safety timer, button):
+    // the running reader waits on the old one, let the next tick start another.
+    onStateChanged: stateCmd = ""
 
     // Provider polling — change rarement (1× au boot daemon), polled
     // dans daemonPollTimer (lent). Ping-pong A/B pour bust le cache DataSource.
@@ -616,7 +634,7 @@ PlasmoidItem {
     Timer {
         id: ownerTimer
         interval: 3000
-        running: true
+        running: !root.dormant
         repeat: true
         triggeredOnStart: true
         onTriggered: {
@@ -676,7 +694,7 @@ PlasmoidItem {
         }
     }
 
-    // Fast timer: reads /dev/shm/.dictee_state every 150ms so the recording
+    // Fast timer: keeps a state reader running (see _stateCmd) so the recording
     // animation reacts immediately to F9. (The idle 1000ms throttle added by
     // 578960b was reverted 2026-05-28: it lagged the animation start by ~1s and
     // is unrelated to the real #8 stutter fix, which is the keyboard rescan moved
@@ -684,28 +702,36 @@ PlasmoidItem {
     Timer {
         id: fastPollTimer
         interval: 150
-        running: true
+        running: !root.dormant
         repeat: true
         triggeredOnStart: true
-        onTriggered: {
-            if (!root.stateReadPending) {
-                root.stateReadPending = true
-                root.stateSlot = 1 - root.stateSlot
-                executable.run(root.stateCmds[root.stateSlot])
-            }
+        onTriggered: root.readState()
+    }
+
+    function readState() {
+        if (root.stateCmd === "") {
+            root.stateCmd = root._stateCmd(root.state, root.dormant ? 1 : 50)
+            executable.run(root.stateCmd)
         }
     }
 
     // Timer lent : vérifie si le daemon est en ligne (toutes les N secondes)
     Timer {
         id: daemonPollTimer
-        interval: Plasmoid.configuration.pollingInterval
+        interval: root.dormant ? Math.max(root.dormantPollMs, Plasmoid.configuration.pollingInterval)
+                               : Plasmoid.configuration.pollingInterval
         running: true
         repeat: true
         triggeredOnStart: true
         // Ticks since the last background refreshBackends().
         property int backendsTick: 0
         onTriggered: {
+            if (root.dormant) {
+                executable.run(daemonCheckCmd)
+                // A meeting writes its state without any engine running.
+                root.readState()
+                return
+            }
             // Provider polling embarqué ici (changement rare, slow poll OK).
             root.providerSlot = 1 - root.providerSlot
             executable.run(root.providerCmds[root.providerSlot])
@@ -952,6 +978,7 @@ PlasmoidItem {
     // ~18% CPU baseline + parec capture continu sur CPU faible)
     onExpandedChanged: {
         if (expanded) {
+            daemonPollTimer.restart()
             refreshBackends()
             preStartAudioDaemon()
         } else if (root.effectiveState !== "recording" && root.effectiveState !== "transcribing" && root.effectiveState !== "streaming") {
