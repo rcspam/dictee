@@ -212,7 +212,8 @@ KCM.SimpleKCM {
         running: true
         repeat: true
         onTriggered: {
-            configPage.previewTick++
+            // four names take turns, see _stateCmd in main.qml
+            configPage.previewTick = (configPage.previewTick + 1) % 4
             var cmd = "env _=" + configPage.previewTick + " dictee-plasmoid-level"
             var style = animationStyleCombo.currentValue || "bars"
             if (style === "bars") {

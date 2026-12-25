@@ -569,7 +569,12 @@ PlasmoidItem {
     // state, instead of a new process on every tick. It looks every 100 ms with
     // builtins only (no fork) and gives up after `tries` looks, so it never
     // outlives plasmashell by more than a few seconds.
-    // The counter makes each source name unique for the executable engine.
+    // Four names take turns, because the executable engine hands back the old
+    // answer to a name asked again within 10 ms. Never an endless counter: every
+    // executable DataSource in plasmashell keeps each name it ever saw, and a new
+    // one makes all of them rebuild their list, up to a 2 s freeze after hours.
+    // `known` is part of the name, so a dropped reader whose name comes back
+    // still waits for the right thing.
     property int stateTick: 0
     property string stateCmd: ""    // the running reader, "" when none
     function _stateCmd(known, tries) {
@@ -579,7 +584,7 @@ PlasmoidItem {
                "{ read -r s < /dev/shm/.dictee_state; } 2>/dev/null; " +
                "[ -n \"$s\" ] && [ \"$s\" != \"$1\" ] && break; " +
                "[ $i -ge $2 ] && break; read -rt 0.1 -u 9; done; echo \"$s\"' " +
-               "state \"" + known + "\" " + tries + " " + (stateTick++)
+               "state \"" + known + "\" " + tries + " " + (stateTick = (stateTick + 1) % 4)
     }
     // The state changed some other way (engine check, safety timer, button):
     // the running reader waits on the old one, let the next tick start another.
