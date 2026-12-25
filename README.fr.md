@@ -74,6 +74,8 @@ La transcription est effectuée **100 % localement** par défaut : aucun audio n
 | **faster-whisper** | 4 Go | Oui — `turbo` ou `small` | NVIDIA 4 Go+ VRAM (`large-v3`) | 3 Go |
 | **Vosk** | 2 Go | Oui — par design | — | 50 Mo |
 
+**Processeur** : avec le paquet CPU, Parakeet a besoin de l'AVX2 (Intel Core depuis Haswell en 2013, AMD Ryzen). Sans lui, `transcribe-daemon` s'arrête dès le démarrage sur une instruction illégale (SIGILL). faster-whisper et Vosk marchent aussi sans AVX. Pour vérifier le vôtre : `grep -m1 -ow avx2 /proc/cpuinfo` affiche `avx2` s'il est là, et rien sinon.
+
 **Distributions testées** : Ubuntu 22.04 / 24.04 · Debian 12 · Fedora 40 / 44 · openSUSE Tumbleweed · Arch Linux · KDE Neon.
 
 **Environnements de bureau** : KDE Plasma 6 *(intégration complète via plasmoid natif)* · GNOME, Xfce, Cinnamon *(systray uniquement — GNOME requiert l'[extension AppIndicator](https://extensions.gnome.org/extension/615/appindicator-support/))*.
